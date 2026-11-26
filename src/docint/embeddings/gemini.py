@@ -1,9 +1,13 @@
+import logging
 import math
+import time
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from docint.config import Settings
+
+log = logging.getLogger(__name__)
 
 
 class GeminiEmbedder:
@@ -15,16 +19,27 @@ class GeminiEmbedder:
         self._model = settings.gemini_embed_model
         self._dim = settings.embed_dim
 
+    def _embed_batch(self, batch: list[str], task_type: str):
+        # Free tier allows ~100 embedded texts per minute; wait out 429s.
+        for attempt in range(1, 6):
+            try:
+                return self._client.models.embed_content(
+                    model=self._model,
+                    contents=batch,
+                    config=types.EmbedContentConfig(
+                        task_type=task_type, output_dimensionality=self._dim
+                    ),
+                )
+            except errors.ClientError as exc:
+                if exc.code != 429 or attempt == 5:
+                    raise
+                log.warning("embedding quota hit; sleeping 35s (attempt %d/5)", attempt)
+                time.sleep(35)
+
     def _embed(self, texts: list[str], task_type: str) -> list[list[float]]:
         out: list[list[float]] = []
-        for i in range(0, len(texts), 100):
-            res = self._client.models.embed_content(
-                model=self._model,
-                contents=texts[i : i + 100],
-                config=types.EmbedContentConfig(
-                    task_type=task_type, output_dimensionality=self._dim
-                ),
-            )
+        for i in range(0, len(texts), 50):
+            res = self._embed_batch(texts[i : i + 50], task_type)
             out.extend(_normalize(e.values) for e in res.embeddings)
         return out
 

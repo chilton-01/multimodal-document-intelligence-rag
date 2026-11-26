@@ -27,7 +27,7 @@ parsing = ["unstructured[pdf,pptx,image]>=0.15"]
 # ColPali visual embeddings; run on the A100 node
 gpu = ["torch>=2.4", "colpali-engine>=0.3", "transformers>=4.45", "pillow>=10"]
 rerank = ["flashrank>=0.2", "cohere>=5.0"]
-eval = ["ragas>=0.2", "datasets>=2.20"]
+eval = ["ragas>=0.4", "datasets>=2.20", "jsonref", "instructor>=1.10"]
 ui = ["streamlit>=1.38"]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
 

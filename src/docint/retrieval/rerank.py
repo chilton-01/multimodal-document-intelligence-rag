@@ -23,6 +23,10 @@ class Reranker:
                 self._failed = True
         return self._ranker
 
+    @property
+    def active(self) -> bool:
+        return self._load() is not None
+
     def rerank(self, query: str, hits: list[Hit], top_k: int = 6) -> list[Hit]:
         ranker = self._load()
         if ranker is None or not hits:
