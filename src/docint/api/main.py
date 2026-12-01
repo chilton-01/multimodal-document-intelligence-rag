@@ -1,4 +1,5 @@
 import uuid
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -8,9 +9,18 @@ from pydantic import BaseModel
 
 from docint import __version__
 from docint.config import get_settings
+from docint.observability.tracing import flush
 from docint.pipeline import Pipeline
 
-app = FastAPI(title="Multimodal Document Intelligence RAG", version=__version__)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    yield
+    if get_pipeline.cache_info().currsize and get_pipeline().tracing:
+        flush()  # send buffered traces before the process exits
+
+
+app = FastAPI(title="Multimodal Document Intelligence RAG", version=__version__, lifespan=lifespan)
 
 
 @lru_cache
@@ -35,6 +45,7 @@ class SourceOut(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     sources: list[SourceOut]
+    stats: dict = {}
 
 
 @app.get("/health")
@@ -69,4 +80,5 @@ async def query(req: QueryRequest, pipeline: Pipeline = Depends(get_pipeline)) -
             )
             for h in res.sources
         ],
+        stats=res.stats,
     )

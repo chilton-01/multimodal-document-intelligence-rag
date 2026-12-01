@@ -17,6 +17,7 @@ from docint.config import Settings, get_settings
 from docint.evaluation.dataset import EvalItem, load_golden
 from docint.evaluation.metrics import is_abstention, retrieval_scores
 from docint.evaluation.ragas_judge import METRICS, RagasJudge
+from docint.observability.tracing import flush
 from docint.pipeline import Pipeline
 
 TARGETS = {"faithfulness": 0.85, "answer_relevancy": 0.80}
@@ -47,11 +48,35 @@ def aggregate(rows: list[dict]) -> dict:
         }
         by_kind[kind] |= {m: _mean([r["ragas"][m] for r in sub]) for m in METRICS}
     summary["by_kind"] = by_kind
+    summary["ops"] = ops_summary(rows)
     summary["targets"] = {
         m: {"target": t, "value": summary[m], "met": summary[m] is not None and summary[m] > t}
         for m, t in TARGETS.items()
     }
     return summary
+
+
+def _percentile(values: list[float], q: float) -> float:
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, round(q * (len(ordered) - 1)))]
+
+
+def ops_summary(rows: list[dict]) -> dict | None:
+    """Latency percentiles, token totals and cost; None for reports without per-query stats."""
+    stats = [r["stats"] for r in rows if r.get("stats", {}).get("total_ms") is not None]
+    if not stats:
+        return None
+    totals = [s["total_ms"] for s in stats]
+    return {
+        "n": len(stats),
+        "total_ms_p50": _percentile(totals, 0.5),
+        "total_ms_p95": _percentile(totals, 0.95),
+        "generate_ms_mean": round(mean(s["generate_ms"] for s in stats)),
+        "retrieve_ms_mean": round(mean(s["retrieve_ms"] for s in stats)),
+        "input_tokens": sum(s["input_tokens"] for s in stats),
+        "output_tokens": sum(s["output_tokens"] for s in stats),
+        "cost_usd": round(sum(s["cost_usd"] for s in stats), 6),
+    }
 
 
 def print_summary(s: dict) -> None:
@@ -62,6 +87,16 @@ def print_summary(s: dict) -> None:
     print("retrieval   : " + "  ".join(f"{m}={f(s[m])}" for m in RETRIEVAL))
     print("generation  : " + "  ".join(f"{m}={f(s[m])}" for m in METRICS))
     print(f"abstention  : {f(s['abstention_rate'])} (unanswerable questions correctly declined)")
+    if s.get("ops"):
+        o = s["ops"]
+        print(
+            f"latency     : p50={o['total_ms_p50']}ms  p95={o['total_ms_p95']}ms  "
+            f"(retrieve~{o['retrieve_ms_mean']}ms, generate~{o['generate_ms_mean']}ms)"
+        )
+        print(
+            f"usage       : {o['input_tokens']} in / {o['output_tokens']} out tokens  "
+            f"cost=${o['cost_usd']:.4f}"
+        )
     print("\nby kind:")
     for kind, v in s["by_kind"].items():
         cols = "  ".join(f"{m}={f(v[m])}" for m in (*RETRIEVAL, *METRICS))
@@ -94,10 +129,10 @@ async def evaluate(
     for n, item in enumerate(items, start=1):
         t0 = time.perf_counter()
         if retrieval_only:
-            sources, answer = pipe.retrieve(item.question, item.doc_id, top_k), ""
+            sources, answer, stats = pipe.retrieve(item.question, item.doc_id, top_k), "", {}
         else:
             ans = _query_with_retry(pipe, item, top_k)
-            sources, answer = ans.sources, ans.answer
+            sources, answer, stats = ans.sources, ans.answer, ans.stats
         latency = round(time.perf_counter() - t0, 2)
         print(f"[{n}/{len(items)}] {item.id} ({latency}s)")
         rows.append(
@@ -108,6 +143,7 @@ async def evaluate(
                 "reference": item.reference,
                 "answer": answer,
                 "latency_s": latency,
+                "stats": stats,
                 "retrieved": [
                     {"doc_id": h.chunk.doc_id, "page": h.chunk.page, "kind": h.chunk.kind}
                     for h in sources
@@ -221,6 +257,8 @@ def main() -> None:
     path = out / f"{args.label}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\nreranker_active={pipe.reranker.active}\nwrote {path}")
+    if pipe.tracing:
+        flush()
 
 
 if __name__ == "__main__":

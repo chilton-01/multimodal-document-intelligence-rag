@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_host: str = "https://cloud.langfuse.com"
+    trace_content: bool = True  # False keeps prompts, questions and answers out of traces
+
+    # USD per 1M tokens; 0 on the free tier. Set to your model's price to get real cost figures.
+    price_input_per_mtok: float = 0.0
+    price_output_per_mtok: float = 0.0
 
     api_keys: str = ""
     rate_limit_per_minute: int = 30
