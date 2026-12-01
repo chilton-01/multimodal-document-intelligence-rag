@@ -16,3 +16,4 @@ eval/docs/*.pdf
 
 # Personal roadmap
 *Roadmap.pdf
+data/rerank_models/

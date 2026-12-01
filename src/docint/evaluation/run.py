@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from statistics import mean
 
-from docint.config import get_settings
+from docint.config import Settings, get_settings
 from docint.evaluation.dataset import EvalItem, load_golden
 from docint.evaluation.metrics import is_abstention, retrieval_scores
 from docint.evaluation.ragas_judge import METRICS, RagasJudge
@@ -36,7 +36,9 @@ def aggregate(rows: list[dict]) -> dict:
         summary[m] = _mean([r["retrieval"][m] for r in answerable])
     for m in METRICS:
         summary[m] = _mean([r["ragas"][m] for r in answerable])
-    summary["abstention_rate"] = _mean([1.0 if r["abstained"] else 0.0 for r in unans])
+    summary["abstention_rate"] = _mean(
+        [1.0 if r["abstained"] else 0.0 for r in unans if r["abstained"] is not None]
+    )
     by_kind: dict = {}
     for kind in sorted({r["kind"] for r in answerable}):
         sub = [r for r in answerable if r["kind"] == kind]
@@ -82,12 +84,20 @@ def _query_with_retry(pipe: Pipeline, item: EvalItem, top_k: int, attempts: int 
 
 
 async def evaluate(
-    items: list[EvalItem], pipe: Pipeline, top_k: int, judge: RagasJudge | None
+    items: list[EvalItem],
+    pipe: Pipeline,
+    top_k: int,
+    judge: RagasJudge | None,
+    retrieval_only: bool = False,
 ) -> list[dict]:
     rows: list[dict] = []
     for n, item in enumerate(items, start=1):
         t0 = time.perf_counter()
-        ans = _query_with_retry(pipe, item, top_k)
+        if retrieval_only:
+            sources, answer = pipe.retrieve(item.question, item.doc_id, top_k), ""
+        else:
+            ans = _query_with_retry(pipe, item, top_k)
+            sources, answer = ans.sources, ans.answer
         latency = round(time.perf_counter() - t0, 2)
         print(f"[{n}/{len(items)}] {item.id} ({latency}s)")
         rows.append(
@@ -96,17 +106,17 @@ async def evaluate(
                 "kind": item.kind,
                 "question": item.question,
                 "reference": item.reference,
-                "answer": ans.answer,
+                "answer": answer,
                 "latency_s": latency,
                 "retrieved": [
                     {"doc_id": h.chunk.doc_id, "page": h.chunk.page, "kind": h.chunk.kind}
-                    for h in ans.sources
+                    for h in sources
                 ],
-                "contexts": [h.chunk.text for h in ans.sources],
-                "retrieval": retrieval_scores(ans.sources, item.gold)
+                "contexts": [h.chunk.text for h in sources],
+                "retrieval": retrieval_scores(sources, item.gold)
                 if item.answerable
                 else {m: None for m in RETRIEVAL},
-                "abstained": is_abstention(ans.answer),
+                "abstained": None if retrieval_only else is_abstention(answer),
                 "ragas": {m: None for m in METRICS},
             }
         )
@@ -147,13 +157,21 @@ def main() -> None:
     p.add_argument("--top-k", type=int, default=6)
     p.add_argument("--skip-ingest", action="store_true")
     p.add_argument("--no-ragas", action="store_true", help="retrieval metrics only")
+    p.add_argument(
+        "--retrieval-only", action="store_true", help="skip generation and judging (no LLM calls)"
+    )
+    p.add_argument(
+        "--set", action="append", default=[], metavar="KEY=VALUE", help="override a setting"
+    )
     p.add_argument("--gen-model", default="", help="override the answer-generation model")
     p.add_argument("--judge-model", default="", help="model used as RAGAS judge")
     p.add_argument("--rescore", default="", help="report JSON whose missing scores to fill in")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.WARNING)
-    base = get_settings()
+    base = Settings.model_validate(
+        get_settings().model_dump() | dict(kv.split("=", 1) for kv in args.set)
+    )
     if args.rescore:
         path = Path(args.rescore)
         report = json.loads(path.read_text(encoding="utf-8"))
@@ -179,8 +197,8 @@ def main() -> None:
     if args.limit:
         items = items[: args.limit]
 
-    judge = None if args.no_ragas else RagasJudge(judge_settings)
-    rows = asyncio.run(evaluate(items, pipe, args.top_k, judge))
+    judge = None if args.no_ragas or args.retrieval_only else RagasJudge(judge_settings)
+    rows = asyncio.run(evaluate(items, pipe, args.top_k, judge, args.retrieval_only))
     summary = aggregate(rows)
     print_summary(summary)
 
@@ -193,6 +211,7 @@ def main() -> None:
             "embed_model": settings.gemini_embed_model,
             "top_k": args.top_k,
             "reranker_active": pipe.reranker.active,
+            "overrides": args.set,
         },
         "summary": summary,
         "items": rows,

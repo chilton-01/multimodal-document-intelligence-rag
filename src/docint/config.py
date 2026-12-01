@@ -16,6 +16,15 @@ class Settings(BaseSettings):
     qdrant_api_key: str = ""
     embed_dim: int = 768
 
+    chunk_size: int = 900
+    chunk_overlap: int = 150
+    retrieval_pool: int = 20
+    balance_docs: bool = True
+    min_per_doc: int = 2
+    rerank_enabled: bool = False  # MS-MARCO cross-encoders lowered MRR vs plain RRF on our corpus
+    rerank_model: str = "ms-marco-TinyBERT-L-2-v2"
+    rerank_blend: bool = False
+
     data_dir: str = "data"
 
     reranker: Literal["flashrank", "cohere"] = "flashrank"

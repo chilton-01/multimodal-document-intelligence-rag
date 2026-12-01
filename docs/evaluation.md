@@ -43,6 +43,31 @@ Generator and judge: `gemini-3.5-flash-lite` (free-tier limits; see caveats).
 
 By kind: text correctness 0.77, table 0.68, cross-document 0.60 (relevancy 0.55).
 
+## After retrieval fixes (hybrid RRF only, per-document balancing, no reranker)
+
+| | baseline | now |
+|---|---|---|
+| faithfulness | 0.970 | 0.940 |
+| answer relevancy | 0.856 | 0.914 |
+| answer correctness | 0.732 | 0.866 |
+| retrieval hit / recall / MRR | 0.891 / 0.859 / 0.709 | 1.000 / 0.978 / 0.858 |
+
+Correctness by kind: text 0.885, table 0.854, cross-document 0.732 (n = 3).
+
+Retrieval-only ablations (`--retrieval-only --set key=value`, no LLM calls):
+
+| variant | hit | recall | MRR |
+|---|---|---|---|
+| FlashRank TinyBERT-L-2 | 0.891 | 0.859 | 0.709 |
+| FlashRank MiniLM-L-12 | 0.935 | 0.902 | 0.696 |
+| TinyBERT / MiniLM blended with fusion rank | 0.935 | 0.902 | 0.79 |
+| no reranker, pool 20 | 1.000 | 0.967 | 0.856 |
+| no reranker, pool 10 / 40 | 1.000 | 0.978 / 0.967 | 0.881 / 0.845 |
+| no reranker, pool 20, per-document balancing | 1.000 | 0.978 | 0.858 |
+
+The MS-MARCO cross-encoders lowered MRR on these papers, so reranking is off by default
+(`rerank_enabled`). Chunk size was not varied: page-level retrieval is already near its ceiling.
+
 ## Findings
 
 - Faithfulness is high because the generator declines rather than guesses. The cost is correctness.

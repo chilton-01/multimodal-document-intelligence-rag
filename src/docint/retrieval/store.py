@@ -92,5 +92,16 @@ class VectorStore:
             for p in res.points
         ]
 
+    def doc_ids(self) -> list[str]:
+        ids: set[str] = set()
+        offset = None
+        while True:
+            points, offset = self._client.scroll(
+                COLLECTION, limit=256, offset=offset, with_payload=["doc_id"], with_vectors=False
+            )
+            ids.update(p.payload["doc_id"] for p in points)
+            if offset is None:
+                return sorted(ids)
+
     def delete_document(self, doc_id: str) -> None:
         self._client.delete(COLLECTION, models.FilterSelector(filter=_doc_filter(doc_id)))
